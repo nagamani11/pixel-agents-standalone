@@ -582,6 +582,8 @@ final class ActivityEngine: ObservableObject {
             sessions[index].activeToolIds.removeAll()
             sessions[index].activeToolNames.removeAll()
             sessions[index].subagentTools.removeAll()
+            sessions[index].activeSubagentIds.removeAll()
+            sessions[index].pendingBackgroundAgentCount = 0
             // Anchor the row at the last moment the agent could be proven
             // alive, not at the moment we noticed — that way it buckets into
             // RECENTLY / OLDER FINISHED by when it actually stopped.
@@ -709,7 +711,8 @@ final class ActivityEngine: ObservableObject {
         // The transcript's mtime is the strongest signal available, and the
         // only one that survives an AgentTAB restart: Claude appends to it as
         // it works, so its age is the agent's silence.
-        if let write = transcripts.lastWrite(forSessionId: session.claudeSessionId, now: now) {
+        if let write = transcripts.lastWrite(forSessionId: session.claudeSessionId, now: now,
+                                              includeSubagents: session.activeSubagentCount > 0) {
             proof = max(proof ?? .distantPast, write)
         }
         if let proof { return proof }
@@ -896,6 +899,9 @@ final class ActivityEngine: ObservableObject {
             // Drop activity changes from JSONL — hook is authoritative.
             // Tool ID tracking and currentTool from JSONL still useful, but activity sticks.
             session.activity = oldActivity
+            session.parentStopped = sessions[index].parentStopped
+            session.activeSubagentIds = sessions[index].activeSubagentIds
+            session.pendingBackgroundAgentCount = sessions[index].pendingBackgroundAgentCount
         }
         sessions[index] = session
 
@@ -979,41 +985,11 @@ final class ActivityEngine: ObservableObject {
             migratePriorityKey(from: oldId, to: payload.sessionId)
         }
 
-        switch payload.hookEvent {
-        case "SessionStart":
-            session.activity = .initState
-        case "UserPromptSubmit":
-            session.activity = .thinking
-            session.currentTool = nil
-        case "PreToolUse":
-            if let name = payload.toolName {
-                session.activity = .tool(name)
-                session.currentTool = name
-                // Synthetic tool ID for hook-tracked tools (parser uses real IDs from JSONL).
-                let syntheticId = "hook:\(name)"
-                session.activeToolNames[syntheticId] = name
-                session.activeToolIds.insert(syntheticId)
-            }
-        case "PostToolUse", "PostToolUseFailure":
-            session.activity = .thinking
-            session.currentTool = nil
-            if let name = payload.toolName {
-                let syntheticId = "hook:\(name)"
-                session.activeToolNames.removeValue(forKey: syntheticId)
-                session.activeToolIds.remove(syntheticId)
-            }
-        case "PermissionRequest":
-            session.activity = .waiting
-        case "Stop", "SubagentStop", "ManualInterrupt":
-            session.activity = .done
-            // Lingers as .done; the .idle decay timer is M5's responsibility.
-        case "SessionEnd":
-            sessions[index] = session
+        if payload.hookEvent == "SessionEnd" {
             removeSession(id: id)
             return
-        default:
-            break
         }
+        session.applyHookActivity(payload)
 
         session.lastUpdate = Date()
         sessions[index] = session
@@ -1249,6 +1225,8 @@ final class ActivityEngine: ObservableObject {
                               runId: resolvedClaudeId,
                               agentKind: agentKind,
                               agentTitle: z.agentTitle,
+                              activeSubagents: z.activeSubagents,
+                              parentStopped: z.parentStopped,
                               cwd: z.cwd,
                               fileUpdatedAt: fileUpdatedAt)
             return
@@ -1272,6 +1250,8 @@ final class ActivityEngine: ObservableObject {
                               runId: claudeId,
                               agentKind: agentKind,
                               agentTitle: z.agentTitle,
+                              activeSubagents: z.activeSubagents,
+                              parentStopped: z.parentStopped,
                               cwd: z.cwd,
                               fileUpdatedAt: fileUpdatedAt)
             return
@@ -1291,6 +1271,9 @@ final class ActivityEngine: ObservableObject {
         )
         session.terminalKind = .zellij(info)
         session.activity = zellijActivity
+        session.pendingBackgroundAgentCount = z.activeSubagents ?? 0
+        session.parentStopped = z.parentStopped ?? (zellijActivity == .done || zellijActivity == .idle)
+        session.keepActiveForSubagents()
         session.runStartedAt = runStartedAt
         session.providerSessionTitle = z.agentTitle
         session.priority = storedPriority(for: claudeId)
@@ -1327,6 +1310,8 @@ final class ActivityEngine: ObservableObject {
         runId: String?,
         agentKind: AgentKind,
         agentTitle: String?,
+        activeSubagents: Int?,
+        parentStopped: Bool?,
         cwd: String?,
         fileUpdatedAt: Date
     ) {
@@ -1403,6 +1388,15 @@ final class ActivityEngine: ObservableObject {
         }
         if !hookActive, sessions[index].agentKind != .devin {
             sessions[index].activity = activity
+            if let activeSubagents, sessions[index].agentKind == .claude {
+                sessions[index].pendingBackgroundAgentCount = activeSubagents
+                if activeSubagents == 0 {
+                    sessions[index].activeSubagentIds.removeAll()
+                    sessions[index].subagentTools.removeAll()
+                }
+            }
+            if let parentStopped { sessions[index].parentStopped = parentStopped }
+            sessions[index].keepActiveForSubagents()
             // Phase 0.3 — nil means "preserve existing lastUpdate".
             if let lastUpdate {
                 sessions[index].lastUpdate = lastUpdate
@@ -1446,6 +1440,8 @@ final class ActivityEngine: ObservableObject {
         // Take over JSONL-populated state — keep target's values when
         // the duplicate has nothing useful to add.
         sessions[tgtIdx].subagentTools.merge(dup.subagentTools) { _, new in new }
+        sessions[tgtIdx].activeSubagentIds.formUnion(dup.activeSubagentIds)
+        sessions[tgtIdx].pendingBackgroundAgentCount = max(sessions[tgtIdx].pendingBackgroundAgentCount, dup.pendingBackgroundAgentCount)
         sessions[tgtIdx].activeToolIds.formUnion(dup.activeToolIds)
         sessions[tgtIdx].activeToolNames.merge(dup.activeToolNames) { _, new in new }
         if sessions[tgtIdx].currentTool == nil {

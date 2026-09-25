@@ -78,6 +78,7 @@ struct TranscriptParser {
     }
 
     private func handleAssistant(json: [String: Any], session: inout Session, at stamp: Date) -> [TranscriptEvent] {
+        session.parentStopped = false
         guard let message = json["message"] as? [String: Any],
               let content = message["content"] as? [[String: Any]]
         else { return [] }
@@ -129,15 +130,23 @@ struct TranscriptParser {
 
     private func handleSystem(json: [String: Any], session: inout Session, at stamp: Date) -> [TranscriptEvent] {
         guard json["subtype"] as? String == "turn_duration" else { return [] }
+        session.parentStopped = true
+        if let pending = json["pendingBackgroundAgentCount"] as? Int {
+            session.pendingBackgroundAgentCount = max(0, pending)
+            if pending == 0 { session.activeSubagentIds.removeAll() }
+        }
         session.activeToolIds.removeAll()
-        session.activeToolNames.removeAll()
-        session.subagentTools.removeAll()
+        if session.activeSubagentIds.isEmpty && session.pendingBackgroundAgentCount == 0 {
+            session.activeToolNames.removeAll()
+            session.subagentTools.removeAll()
+        }
         // The assistant's turn ended without an explicit permission request,
         // so the session is `.done` — NOT `.waiting`. `.waiting` is reserved
         // for the explicit `PermissionRequest` hook (the user's spec: an
         // option-A/B/C prompt that needs ENTER to proceed).
         session.activity = .done
         session.currentTool = nil
+        session.keepActiveForSubagents()
         session.lastUpdate = stamp
         return [.turnEnded]
     }

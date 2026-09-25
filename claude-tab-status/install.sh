@@ -37,7 +37,7 @@ if [ ! -f "$CLAUDE_SETTINGS" ]; then
 fi
 
 # Use jq to merge hooks — preserves existing hooks
-HOOK_EVENTS='["PreToolUse","PostToolUse","UserPromptSubmit","PermissionRequest","Stop","SubagentStop","SessionStart","SessionEnd"]'
+HOOK_EVENTS='["PreToolUse","PostToolUse","UserPromptSubmit","PermissionRequest","Stop","SubagentStart", "SubagentStop","SessionStart","SessionEnd"]'
 
 UPDATED=$(jq --arg hook_script "$HOOK_SCRIPT" --argjson events "$HOOK_EVENTS" '
   .hooks //= {} |

@@ -2,6 +2,21 @@ import XCTest
 @testable import AgentTAB
 
 final class TranscriptParserTests: XCTestCase {
+    func testParentTurnEndingWithBackgroundAgentStaysActive() {
+        var session = Session(claudeSessionId: "x", projectName: "p", projectPath: "/p")
+        let parser = TranscriptParser()
+        // Recorded SSE Service turn at 2026-09-18T03:43:31.730Z.
+        let pending = #"{"type":"system","subtype":"turn_duration","pendingBackgroundAgentCount":1}"#
+        _ = parser.parseLine(pending, session: &session)
+        XCTAssertEqual(session.activity, .tool("Subagent"))
+        XCTAssertEqual(session.activeSubagentCount, 1)
+
+        let finished = #"{"type":"system","subtype":"turn_duration","pendingBackgroundAgentCount":0}"#
+        _ = parser.parseLine(finished, session: &session)
+        XCTAssertEqual(session.activity, .done)
+        XCTAssertEqual(session.activeSubagentCount, 0)
+    }
+
     func testParsesToolUseBlock() {
         let parser = TranscriptParser()
         var session = Session(claudeSessionId: "x", projectName: "p", projectPath: "/p")

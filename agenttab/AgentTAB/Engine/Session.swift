@@ -37,6 +37,9 @@ struct Session: Identifiable, Equatable {
     var activeToolIds: Set<String>
     var activeToolNames: [String: String]    // toolId -> toolName
     var subagentTools: [String: Set<String>]
+    var activeSubagentIds: Set<String> = []
+    var pendingBackgroundAgentCount: Int = 0
+    var parentStopped = false
     /// Active descendants reported by a provider's native session store.
     /// Claude descendants are already represented by `subagentTools`.
     var nativeSubagentCount: Int
@@ -98,13 +101,11 @@ struct Session: Identifiable, Equatable {
 }
 
 extension Session {
-    /// How many subagents (spawned via the Task / Agent tool) are
-    /// currently running tools. Each parent tool id in `subagentTools`
-    /// is one subagent invocation; it counts as "active" while it has
-    /// any in-flight tool call. Zero for sessions that have no
-    /// subagent activity (the common case).
+    /// Hook lifetimes and transcript/status counts describe the same Claude
+    /// children. Take their maximum, including time between child tool calls.
     var activeSubagentCount: Int {
-        subagentTools.values.filter { !$0.isEmpty }.count + nativeSubagentCount
+        max(activeSubagentIds.count, pendingBackgroundAgentCount,
+            subagentTools.values.filter { !$0.isEmpty }.count) + nativeSubagentCount
     }
 }
 
@@ -118,4 +119,97 @@ struct ZellijInfo: Equatable {
     let tabIndex: Int
     let tabName: String
     let zellijSession: String
+}
+
+extension Session {
+    mutating func applyHookActivity(_ payload: HookPayload) {
+        if let id = payload.agentId {
+            switch payload.hookEvent {
+            case "SubagentStart", "PreToolUse", "PostToolUse", "PostToolUseFailure":
+                activeSubagentIds.insert(id)
+            case "SubagentStop":
+                if activeSubagentIds.remove(id) != nil {
+                    pendingBackgroundAgentCount = max(0, pendingBackgroundAgentCount - 1)
+                }
+                if activeSubagentIds.isEmpty && pendingBackgroundAgentCount == 0 {
+                    subagentTools.removeAll()
+                }
+            default: break
+            }
+        }
+        if ["Stop", "SubagentStop"].contains(payload.hookEvent), let tasks = payload.backgroundTasks {
+            activeSubagentIds = Set(tasks.filter {
+                $0.isActiveSubagent && (payload.hookEvent != "SubagentStop" || $0.id != payload.agentId)
+            }.map(\.id))
+            pendingBackgroundAgentCount = activeSubagentIds.count
+            if pendingBackgroundAgentCount == 0 { subagentTools.removeAll() }
+        }
+        if payload.agentId != nil || ["SubagentStart", "SubagentStop"].contains(payload.hookEvent) {
+            if parentStopped {
+                activity = activeSubagentCount > 0 ? .tool("Subagent") : .done
+            } else if activity == .tool("Subagent"), activeSubagentCount == 0 {
+                activity = .thinking
+            }
+            if activity == .waiting, ["PreToolUse", "PostToolUse", "PostToolUseFailure"].contains(payload.hookEvent) {
+                activity = .thinking
+            }
+            if payload.hookEvent == "PermissionRequest" { activity = .waiting }
+            keepActiveForSubagents()
+            return
+        }
+        switch payload.hookEvent {
+        case "SessionStart":
+            parentStopped = false
+            activeSubagentIds.removeAll()
+            pendingBackgroundAgentCount = 0
+            subagentTools.removeAll()
+            activity = .initState
+        case "UserPromptSubmit":
+            parentStopped = false
+            activity = .thinking
+            currentTool = nil
+        case "PreToolUse":
+            parentStopped = false
+            if let name = payload.toolName {
+                activity = .tool(name)
+                currentTool = name
+                // Synthetic tool ID for hook-tracked tools (parser uses real IDs from JSONL).
+                let syntheticId = "hook:\(name)"
+                activeToolNames[syntheticId] = name
+                activeToolIds.insert(syntheticId)
+            }
+        case "PostToolUse", "PostToolUseFailure":
+            parentStopped = false
+            activity = .thinking
+            currentTool = nil
+            if let name = payload.toolName {
+                let syntheticId = "hook:\(name)"
+                activeToolNames.removeValue(forKey: syntheticId)
+                activeToolIds.remove(syntheticId)
+            }
+        case "PermissionRequest":
+            activity = .waiting
+        case "Stop":
+            parentStopped = true
+            activity = .done
+        case "ManualInterrupt":
+            parentStopped = true
+            activeSubagentIds.removeAll()
+            pendingBackgroundAgentCount = 0
+            subagentTools.removeAll()
+            activity = .done
+            // Lingers as .done; the .idle decay timer is M5's responsibility.
+        default:
+            break
+        }
+
+        keepActiveForSubagents()
+    }
+
+    mutating func keepActiveForSubagents() {
+        if activeSubagentCount > 0, activity == .done || activity == .idle || activity == .initState {
+            activity = .tool("Subagent")
+            currentTool = "Subagent"
+        }
+    }
 }

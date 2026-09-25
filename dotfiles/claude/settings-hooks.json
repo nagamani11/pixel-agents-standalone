@@ -81,6 +81,16 @@
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__HOME__/.config/zellij/plugins/claude-zj-hook.sh"
+          }
+        ]
+      }
     ]
   }
 }

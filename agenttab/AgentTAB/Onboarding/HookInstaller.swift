@@ -24,7 +24,7 @@ enum HookInstaller {
 
     static let hookEvents = [
         "PreToolUse", "PostToolUse", "UserPromptSubmit", "PermissionRequest",
-        "Stop", "SubagentStop", "SessionStart", "SessionEnd",
+        "Stop", "SubagentStart", "SubagentStop", "SessionStart", "SessionEnd",
     ]
 
     static func install() throws {

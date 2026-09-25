@@ -27,6 +27,8 @@ struct ZellijSession: Codable {
     /// older plugin builds readable during upgrades.
     let agentKind: String?
     let agentTitle: String?
+    var activeSubagents: Int? = nil
+    var parentStopped: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case paneId = "pane_id"
@@ -36,6 +38,8 @@ struct ZellijSession: Codable {
         case icon, detail, activity, cwd
         case agentKind = "agent_kind"
         case agentTitle = "agent_title"
+        case activeSubagents = "active_subagents"
+        case parentStopped = "parent_stopped"
     }
 }
 

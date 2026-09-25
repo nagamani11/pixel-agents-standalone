@@ -2,6 +2,22 @@ import XCTest
 @testable import AgentTAB
 
 final class SessionDiscoveryTests: XCTestCase {
+    func testChildTranscriptKeepsStoppedParentAlive() throws {
+        let project = tempRoot.appendingPathComponent("project")
+        let children = project.appendingPathComponent("parent/subagents")
+        try FileManager.default.createDirectory(at: children, withIntermediateDirectories: true)
+        let parent = project.appendingPathComponent("parent.jsonl")
+        let child = children.appendingPathComponent("agent-child.jsonl")
+        try Data("{}\n".utf8).write(to: parent)
+        try Data("{}\n".utf8).write(to: child)
+        let old = Date().addingTimeInterval(-3600)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: parent.path)
+        let locator = TranscriptLocator(projectsDir: tempRoot)
+        XCTAssertEqual(try XCTUnwrap(locator.lastWrite(forSessionId: "parent")).timeIntervalSince1970,
+                       old.timeIntervalSince1970, accuracy: 1)
+        XCTAssertGreaterThan(try XCTUnwrap(locator.lastWrite(forSessionId: "parent", includeSubagents: true)), old.addingTimeInterval(3500))
+    }
+
     private var tempRoot: URL!
 
     override func setUpWithError() throws {

@@ -66,10 +66,18 @@ final class TranscriptLocator {
     /// When the agent last appended to its transcript, or nil if we can't find
     /// one for this session (a Zellij-only pane we've never matched, or a
     /// transcript outside the supported stores).
-    func lastWrite(forSessionId sessionId: String, now: Date = Date()) -> Date? {
+    func lastWrite(forSessionId sessionId: String, now: Date = Date(), includeSubagents: Bool = false) -> Date? {
         guard let location = locate(sessionId, now: now) else { return nil }
-        return (try? location.url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate
+        var files = [location.url]
+        if includeSubagents && location.kind == .claude {
+            let directory = location.url.deletingPathExtension().appendingPathComponent("subagents")
+            files += ((try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
+            )) ?? []).filter { $0.pathExtension == "jsonl" }
+        }
+        return files.compactMap {
+            (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }.max()
     }
 
     func agentKind(forSessionId sessionId: String, now: Date = Date()) -> AgentKind {
