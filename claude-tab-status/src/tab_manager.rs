@@ -188,7 +188,11 @@ pub fn count_terminal_panes(manifest: &PaneManifest) -> usize {
         .count()
 }
 
-/// Rebuild pane_id → tab_index mapping from current tabs + pane manifest.
+/// Rebuild pane_id → tab_index mapping from the pane manifest, and discover
+/// agent panes that have not sent a hook yet (idle or finished before this
+/// plugin started). Walks the manifest itself rather than joining it with the
+/// tab list: TabUpdate and PaneUpdate arrive separately, and while they
+/// disagree the join hid live panes.
 pub fn rebuild_pane_map(state: &mut PluginState) {
     state.pane_to_tab.clear();
 
@@ -198,26 +202,19 @@ pub fn rebuild_pane_map(state: &mut PluginState) {
     };
 
     let mut recognized = Vec::new();
-    for tab in &state.tabs {
-        if let Some(panes) = manifest.panes.get(&tab.position) {
-            for pane in panes {
-                if !pane.is_plugin {
-                    state.pane_to_tab.insert(pane.id, tab.position);
-                    if !pane.exited {
-                        if let Some(kind) = agent_kind(pane) {
-                            recognized.push((pane.id, kind.to_string(), pane.title.clone()));
-                        }
-                    }
+    for (&position, panes) in &manifest.panes {
+        for pane in panes.iter().filter(|p| !p.is_plugin) {
+            state.pane_to_tab.insert(pane.id, position);
+            if !pane.exited {
+                if let Some(kind) = agent_kind(pane) {
+                    recognized.push((pane.id, kind.to_string(), pane.title.clone()));
                 }
             }
         }
     }
 
     let now = unix_now();
-    let live_devin: std::collections::HashSet<u32> = recognized
-        .iter()
-        .filter_map(|(pane_id, kind, _)| (kind == "devin").then_some(*pane_id))
-        .collect();
+    let live_agents: HashSet<u32> = recognized.iter().map(|(pane_id, _, _)| *pane_id).collect();
 
     for (pane_id, kind, title) in recognized {
         if let Some(session) = state.sessions.get_mut(&pane_id) {
@@ -227,15 +224,15 @@ pub fn rebuild_pane_map(state: &mut PluginState) {
             if session.agent_kind == "devin" {
                 session.agent_title = Some(trim_devin_title(&title).to_string());
             }
-        } else if kind == "devin" {
-            let session_id = format!("devin-pane-{}", pane_id);
+        } else if !state.dismissed_until.contains_key(&pane_id) {
+            let session_id = discovered_session_id(&kind, pane_id);
             state.sessions.insert(
                 pane_id,
                 SessionInfo {
                     run_id: format!("{}:{}:{}:auto", session_id, pane_id, now),
                     session_id,
+                    agent_title: (kind == "devin").then(|| trim_devin_title(&title).to_string()),
                     agent_kind: kind,
-                    agent_title: Some(trim_devin_title(&title).to_string()),
                     pane_id,
                     activity: Activity::Idle,
                     parent_stopped: true,
@@ -248,9 +245,30 @@ pub fn rebuild_pane_map(state: &mut PluginState) {
         }
     }
 
+    // A discovered session never got a hook; drop it once its pane stops
+    // looking like an agent. Hook-owned sessions end via SessionEnd instead.
     state.sessions.retain(|pane_id, session| {
-        !session.session_id.starts_with("devin-pane-") || live_devin.contains(pane_id)
+        session.session_id != discovered_session_id(&session.agent_kind, *pane_id)
+            || live_agents.contains(pane_id)
     });
+}
+
+fn discovered_session_id(kind: &str, pane_id: u32) -> String {
+    format!("{}-pane-{}", kind, pane_id)
+}
+
+/// Terminal panes present anywhere in the last manifest.
+pub fn live_pane_ids(state: &PluginState) -> Option<HashSet<u32>> {
+    let manifest = state.pane_manifest.as_ref()?;
+    Some(
+        manifest
+            .panes
+            .values()
+            .flatten()
+            .filter(|p| !p.is_plugin)
+            .map(|p| p.id)
+            .collect(),
+    )
 }
 
 fn trim_devin_title(title: &str) -> &str {
@@ -268,13 +286,24 @@ fn agent_kind(pane: &PaneInfo) -> Option<&'static str> {
         .unwrap_or("")
         .to_ascii_lowercase();
     let title = pane.title.to_ascii_lowercase();
+    // The title is live; terminal_command is launch metadata that can be stale
+    // (it came back swapped between panes in a restored session), so titles win.
+    // Claude Code titles its pane "✳ <task>" when idle and with a braille
+    // spinner glyph while working.
+    let claude_title = pane
+        .title
+        .chars()
+        .next()
+        .is_some_and(|c| c == '\u{2733}' || ('\u{2800}'..='\u{28FF}').contains(&c));
     if command
         .split_whitespace()
         .any(|part| part.ends_with("devin"))
         || title.starts_with("devin:")
     {
         Some("devin")
-    } else if command.contains("codex") || title.starts_with("codex") {
+    } else if claude_title {
+        Some("claude")
+    } else if title.starts_with("codex") || command.contains("codex") {
         Some("codex")
     } else if command.contains("teamclaude")
         || command
@@ -450,5 +479,68 @@ mod tests {
             devin_activity_from_json(recent, "Different session", 200),
             Activity::Idle
         );
+    }
+
+    fn manifest(panes: Vec<(usize, u32, &str)>) -> PaneManifest {
+        let mut m = PaneManifest::default();
+        for (position, id, title) in panes {
+            m.panes.entry(position).or_default().push(PaneInfo {
+                id,
+                title: title.into(),
+                ..Default::default()
+            });
+        }
+        m
+    }
+
+    #[test]
+    fn discovers_idle_claude_and_codex_panes_without_hooks() {
+        // No tab list yet (or a stale one): discovery must not depend on it.
+        let mut state = PluginState::default();
+        state.pane_manifest = Some(manifest(vec![
+            (0, 3, "\u{2733} northstart-impl"),
+            (0, 2, "codex-yolo"),
+            (1, 9, "\u{2810} Refinity invites"),
+            (1, 4, "adrian@mac:~"),
+        ]));
+        rebuild_pane_map(&mut state);
+        assert_eq!(state.sessions[&3].agent_kind, "claude");
+        assert_eq!(state.sessions[&9].agent_kind, "claude");
+        assert_eq!(state.sessions[&2].agent_kind, "codex");
+        assert_eq!(state.sessions[&3].activity, Activity::Idle);
+        assert!(!state.sessions.contains_key(&4));
+    }
+
+    #[test]
+    fn discovered_sessions_go_when_the_agent_exits_but_hook_sessions_stay() {
+        let mut state = PluginState::default();
+        state.pane_manifest = Some(manifest(vec![(0, 3, "\u{2733} a"), (0, 5, "\u{2733} b")]));
+        rebuild_pane_map(&mut state);
+        state.sessions.get_mut(&5).unwrap().session_id = "real-claude-session".into();
+        state.pane_manifest = Some(manifest(vec![(0, 3, "zsh"), (0, 5, "zsh")]));
+        rebuild_pane_map(&mut state);
+        assert!(!state.sessions.contains_key(&3));
+        assert!(state.sessions.contains_key(&5));
+    }
+
+    #[test]
+    fn live_title_beats_stale_launch_command() {
+        let mut state = PluginState::default();
+        let mut m = manifest(vec![(0, 13, "\u{2733} TypeSafe skill installation"), (0, 12, "codex-yolo")]);
+        m.panes.get_mut(&0).unwrap()[0].terminal_command = Some("bash codex-wrapper.sh".into());
+        m.panes.get_mut(&0).unwrap()[1].terminal_command = Some("node teamclaude run".into());
+        state.pane_manifest = Some(m);
+        rebuild_pane_map(&mut state);
+        assert_eq!(state.sessions[&13].agent_kind, "claude");
+        assert_eq!(state.sessions[&12].agent_kind, "codex");
+    }
+
+    #[test]
+    fn dismissed_panes_are_not_rediscovered() {
+        let mut state = PluginState::default();
+        state.dismissed_until.insert(3, unix_now() + 100);
+        state.pane_manifest = Some(manifest(vec![(0, 3, "\u{2733} a")]));
+        rebuild_pane_map(&mut state);
+        assert!(!state.sessions.contains_key(&3));
     }
 }

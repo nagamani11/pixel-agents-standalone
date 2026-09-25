@@ -324,11 +324,19 @@ pub fn cleanup_stale_sessions(state: &mut PluginState) -> bool {
         }
     }
 
+    state.dismissed_until.retain(|_, until| now < *until);
+
+    // A ghost is a session whose pane is gone from the manifest. Never judge
+    // that before the first PaneUpdate.
+    let live = match tab_manager::live_pane_ids(state) {
+        Some(live) => live,
+        None => return changed,
+    };
     let ghost_ids: Vec<u32> = state
         .sessions
         .iter()
         .filter(|(pane_id, session)| {
-            !state.pane_to_tab.contains_key(pane_id)
+            !live.contains(pane_id)
                 && now.saturating_sub(session.last_event_ts) >= crate::state::GHOST_TIMEOUT
         })
         .map(|(pid, _)| *pid)
@@ -338,8 +346,6 @@ pub fn cleanup_stale_sessions(state: &mut PluginState) -> bool {
         state.sessions.remove(&pid);
         changed = true;
     }
-
-    state.dismissed_until.retain(|_, until| now < *until);
 
     changed
 }
@@ -417,5 +423,26 @@ mod tests {
         send(&mut state, "Stop", json!({"background_tasks": []}));
         send(&mut state, "Restore", saved);
         assert_eq!(state.sessions[&69].activity, Activity::Done);
+    }
+
+    #[test]
+    fn idle_agents_survive_while_tab_and_pane_updates_disagree() {
+        use zellij_tile::prelude::{PaneInfo, PaneManifest};
+        let mut state = PluginState::default();
+        send(&mut state, "Stop", json!({}));
+        let mut other = state.sessions[&69].clone();
+        other.pane_id = 70;
+        state.sessions.insert(70, other);
+        for s in state.sessions.values_mut() {
+            s.last_event_ts = 0;
+        }
+        // Pane 69 is live, under a tab position the (stale) tab list lacks.
+        let mut m = PaneManifest::default();
+        m.panes.insert(4, vec![PaneInfo { id: 69, ..Default::default() }]);
+        state.pane_manifest = Some(m);
+        state.pane_to_tab.clear();
+        cleanup_stale_sessions(&mut state);
+        assert!(state.sessions.contains_key(&69));
+        assert!(!state.sessions.contains_key(&70));
     }
 }
