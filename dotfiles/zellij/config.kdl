@@ -47,7 +47,7 @@ keybinds clear-defaults=true {
         bind "j" { GoToNextTab; }
         bind "k" { GoToPreviousTab; }
         bind "l" { GoToNextTab; }
-        bind "n" { NewTab; SwitchToMode "normal"; }
+        bind "n" { NewTab { layout "__HOME__/.config/zellij/layouts/default.kdl"; }; SwitchToMode "normal"; }
         bind "r" { SwitchToMode "renametab"; TabNameInput 0; }
         bind "s" { ToggleActiveSyncTab; SwitchToMode "normal"; }
         bind "Ctrl t" { SwitchToMode "normal"; }
@@ -250,7 +250,7 @@ keybinds clear-defaults=true {
         bind "," { SwitchToMode "renametab"; }
         bind "[" { SwitchToMode "scroll"; }
         bind "Ctrl b" { Write 2; SwitchToMode "normal"; }
-        bind "c" { NewTab; SwitchToMode "normal"; }
+        bind "c" { NewTab { layout "__HOME__/.config/zellij/layouts/default.kdl"; }; SwitchToMode "normal"; }
         bind "h" { MoveFocus "left"; SwitchToMode "normal"; }
         bind "j" { MoveFocus "down"; SwitchToMode "normal"; }
         bind "k" { MoveFocus "up"; SwitchToMode "normal"; }
@@ -356,6 +356,10 @@ web_client {
 // keyboard until Enter/Esc. Scroll mode is still reachable via Ctrl+S.
 scroll_mode_sync false
 
+// Each bell flash re-broadcasts full tab/pane state to every plugin (flash on
+// and off). Keep it off for a lean Zellij.
+visual_bell false
+
 // Keep the full side rails so pane focus and navigation mode stay visible.
 pane_frame_style "full"
 
@@ -367,6 +371,39 @@ ui {
 
 themes {
     mocha-custom {
+        // compact-bar: active tab = peach ribbon, inactive = surface ribbons (zjstatus look)
+        ribbon_selected {
+            base 30 30 46          // #1E1E2E text on active tab
+            background 250 179 135 // #FAB387 peach
+            emphasis_0 243 139 168
+            emphasis_1 30 30 46
+            emphasis_2 166 227 161
+            emphasis_3 137 180 250
+        }
+        ribbon_unselected {
+            base 166 173 200       // #A6ADC8 subtext
+            background 69 71 90    // #45475A surface1
+            emphasis_0 243 139 168
+            emphasis_1 205 214 244
+            emphasis_2 166 227 161
+            emphasis_3 250 179 135
+        }
+        text_unselected {
+            base 205 214 244       // #CDD6F4 text
+            background 30 30 46    // #1E1E2E bar background
+            emphasis_0 250 179 135 // peach (mode indicator)
+            emphasis_1 137 180 250
+            emphasis_2 166 227 161
+            emphasis_3 203 166 247
+        }
+        text_selected {
+            base 205 214 244
+            background 49 50 68    // #313244 surface0
+            emphasis_0 250 179 135
+            emphasis_1 137 180 250
+            emphasis_2 166 227 161
+            emphasis_3 203 166 247
+        }
         frame_selected {
             base 250 179 135       // #FAB387 peach (active)
             background 30 30 46

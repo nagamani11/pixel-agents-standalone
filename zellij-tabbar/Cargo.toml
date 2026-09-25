@@ -1,0 +1,12 @@
+[package]
+name = "zellij-tabbar"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+zellij-tile = "0.45.1"
+unicode-width = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# codex-zj-hook.sh — Codex CLI hook → zellij pipe bridge
+# codex-zj-hook.sh — Codex CLI hook → claude-tab-status plugin spool
 # Forwards Codex hook events to the claude-tab-status Zellij plugin.
 #
 # Codex CLI hook payload uses the same field names as Claude Code
@@ -28,4 +28,15 @@ PAYLOAD=$(echo "$INPUT" | jq -c --arg pid "$ZELLIJ_PANE_ID" --arg zsession "$ZEL
 ' 2>/dev/null) || exit 0
 [ -z "$PAYLOAD" ] && exit 0
 
-zellij pipe --name "agent-tab-status-v2" -- "$PAYLOAD" 2>/dev/null >/dev/null || exit 0
+# Append to the spool the status plugin drains every second. No zellij CLI
+# call here: each one makes the server re-broadcast the full tab/pane state
+# to every plugin (one zjstatus per tab), which is what made Zellij lag.
+SPOOL_DIR=/tmp/claude-tab-status/spool
+STEM=$(printf '%s' "$ZELLIJ_SESSION_NAME" | tr -cd 'A-Za-z0-9_-')
+SPOOL="$SPOOL_DIR/${STEM:-default}.jsonl"
+mkdir -p "$SPOOL_DIR" 2>/dev/null || exit 0
+# ponytail: a spool nobody drains is dropped at 1 MB instead of growing forever.
+[ "$(stat -f %z "$SPOOL" 2>/dev/null || echo 0)" -gt 1048576 ] && : > "$SPOOL"
+# One write() per event so concurrent hooks never interleave lines.
+perl -e 'open(my $f, ">>", $ARGV[0]) or exit 0; syswrite($f, "$ARGV[1]\n")' "$SPOOL" "$PAYLOAD"
+exit 0

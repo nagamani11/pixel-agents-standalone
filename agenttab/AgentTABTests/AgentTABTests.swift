@@ -145,27 +145,4 @@ final class AgentTABTests: XCTestCase {
         XCTAssertEqual(sessions.first?["agent_kind"] as? String, "codex")
         XCTAssertEqual(sessions.first?["agent_title"] as? String, "Fix memory")
     }
-
-    func testDiscoversMissingDevinPaneFromReadOnlyZellijMetadata() throws {
-        let json = #"""
-        [
-          {"id":1,"is_plugin":false,"exited":false,"title":"codex-yolo","tab_position":0,"tab_name":"Work","pane_command":"codex","pane_cwd":"/tmp/work"},
-          {"id":7,"is_plugin":false,"exited":false,"title":"devin: what can you do?","tab_position":4,"tab_name":"Pandora","pane_command":"devin","pane_cwd":"/tmp/devin"}
-        ]
-        """#
-
-        let sessions = ZellijStatusReader.devinSessions(
-            fromPaneList: Data(json.utf8),
-            excluding: [1],
-            now: 123
-        )
-
-        XCTAssertEqual(sessions.count, 1)
-        XCTAssertEqual(sessions.first?.paneId, 7)
-        XCTAssertEqual(sessions.first?.tabNum, 5)
-        XCTAssertEqual(sessions.first?.tabName, "Pandora")
-        XCTAssertEqual(sessions.first?.agentKind, "devin")
-        XCTAssertEqual(sessions.first?.agentTitle, "what can you do?")
-        XCTAssertEqual(sessions.first?.cwd, "/tmp/devin")
-    }
 }

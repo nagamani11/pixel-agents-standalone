@@ -31,7 +31,7 @@ fi
 echo ""
 
 # ── 1. Oh My Zsh + Powerlevel10k + plugins ───────────────────────────
-echo "[1/8] Zsh shell setup..."
+echo "[1/7] Zsh shell setup..."
 
 # Install Oh My Zsh if not present
 if [ ! -d "$HOME/.oh-my-zsh" ]; then
@@ -72,7 +72,7 @@ done
 echo "  Plugins installed."
 
 # ── 2. Zsh config files ─────────────────────────────────────────────
-echo "[2/8] Zsh config files..."
+echo "[2/7] Zsh config files..."
 
 # .zshrc — only install if user doesn't have one, otherwise warn
 if [ -f "$HOME/.zshrc" ]; then
@@ -92,7 +92,7 @@ cp "$SCRIPT_DIR/zsh/.p10k.zsh" "$HOME/.p10k.zsh"
 echo "  Installed .p10k.zsh"
 
 # ── 3. Ghostty ────────────────────────────────────────────────────────
-echo "[3/8] Ghostty config..."
+echo "[3/7] Ghostty config..."
 GHOSTTY_DIR="$HOME/.config/ghostty"
 mkdir -p "$GHOSTTY_DIR"
 if [ -f "$GHOSTTY_DIR/config" ] && ! diff -q "$SCRIPT_DIR/ghostty/config" "$GHOSTTY_DIR/config" &>/dev/null; then
@@ -103,7 +103,7 @@ cp "$SCRIPT_DIR/ghostty/config" "$GHOSTTY_DIR/config"
 echo "  Installed."
 
 # ── 4. Zellij config ─────────────────────────────────────────────────
-echo "[4/8] Zellij config..."
+echo "[4/7] Zellij config..."
 ZELLIJ_DIR="$HOME/.config/zellij"
 mkdir -p "$ZELLIJ_DIR/layouts" "$ZELLIJ_DIR/plugins"
 
@@ -114,28 +114,16 @@ fi
 # Replace __HOME__ placeholder with actual home directory
 sed "s|__HOME__|$HOME|g" "$SCRIPT_DIR/zellij/config.kdl" > "$ZELLIJ_DIR/config.kdl"
 sed "s|__HOME__|$HOME|g" "$SCRIPT_DIR/zellij/layouts/default.kdl" > "$ZELLIJ_DIR/layouts/default.kdl"
+# Lean tab bar used by the layout (see zellij-tabbar/).
+(cd "$SCRIPT_DIR/../zellij-tabbar" && cargo build --release -q) \
+    && cp "$SCRIPT_DIR/../zellij-tabbar/target/wasm32-wasip1/release/zellij-tabbar.wasm" "$ZELLIJ_DIR/plugins/tabbar.wasm" \
+    && { grep -q "tabbar.wasm" "$ZELLIJ_DIR/permissions.kdl" 2>/dev/null \
+        || printf '"%s" {\n    ReadApplicationState\n    ChangeApplicationState\n}\n' "$ZELLIJ_DIR/plugins/tabbar.wasm" >> "$ZELLIJ_DIR/permissions.kdl"; } \
+    || echo "  WARNING: tab bar build failed (needs cargo + wasm32-wasip1 target)"
 echo "  Installed."
 
-# ── 5. zjstatus plugin ───────────────────────────────────────────────
-echo "[5/8] zjstatus (status bar plugin)..."
-ZJSTATUS_DIR="$HOME/zellij-plugins"
-mkdir -p "$ZJSTATUS_DIR"
-if [ ! -f "$ZJSTATUS_DIR/zjstatus.wasm" ]; then
-    echo "  Downloading latest zjstatus..."
-    ZJSTATUS_URL=$(curl -s https://api.github.com/repos/dj95/zjstatus/releases/latest \
-        | jq -r '.assets[] | select(.name == "zjstatus.wasm") | .browser_download_url')
-    if [ -n "$ZJSTATUS_URL" ]; then
-        curl -sL "$ZJSTATUS_URL" -o "$ZJSTATUS_DIR/zjstatus.wasm"
-        echo "  Downloaded."
-    else
-        echo "  WARNING: Could not fetch zjstatus. Download manually from https://github.com/dj95/zjstatus/releases"
-    fi
-else
-    echo "  Already installed."
-fi
-
-# ── 6. room plugin (fuzzy tab switcher) ──────────────────────────────
-echo "[6/8] room plugin (fuzzy tab switcher)..."
+# ── 5. room plugin (fuzzy tab switcher) ──────────────────────────────
+echo "[5/7] room plugin (fuzzy tab switcher)..."
 if [ ! -f "$ZELLIJ_DIR/plugins/room.wasm" ]; then
     echo "  Downloading latest room..."
     ROOM_URL=$(curl -s https://api.github.com/repos/rvcas/room/releases/latest \
@@ -150,8 +138,8 @@ else
     echo "  Already installed."
 fi
 
-# ── 7. claude-tab-status (WASM plugin + hook + Hammerspoon) ──────────
-echo "[7/8] claude-tab-status plugin..."
+# ── 6. claude-tab-status (WASM plugin + hook + Hammerspoon) ──────────
+echo "[6/7] claude-tab-status plugin..."
 CTS_DIR="$REPO_DIR/claude-tab-status"
 if [ -f "$CTS_DIR/install.sh" ]; then
     bash "$CTS_DIR/install.sh"
@@ -159,8 +147,8 @@ else
     echo "  WARNING: claude-tab-status/install.sh not found — skipping."
 fi
 
-# ── 8. Verify Claude Code hooks ──────────────────────────────────────
-echo "[8/8] Verifying Claude Code hooks..."
+# ── 7. Verify Claude Code hooks ──────────────────────────────────────
+echo "[7/7] Verifying Claude Code hooks..."
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
 
 if [ -f "$CLAUDE_SETTINGS" ] && jq -e '.hooks.PreToolUse' "$CLAUDE_SETTINGS" &>/dev/null; then

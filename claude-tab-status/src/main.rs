@@ -6,7 +6,7 @@ mod state;
 mod status_writer;
 mod tab_manager;
 
-use state::{HookPayload, PluginState, TIMER_INTERVAL};
+use state::{HookPayload, PluginState, HOUSEKEEPING_TICKS, TIMER_INTERVAL};
 
 register_plugin!(PluginState);
 
@@ -43,8 +43,11 @@ impl ZellijPlugin for PluginState {
                     // Tabs added/removed: pane mapping is stale.
                     self.known_tab_count = self.tabs.len();
                     tab_manager::rebuild_pane_map(self);
-                    tab_manager::update_all_tab_indicators(self);
-                } else if tab_switched {
+                }
+                // Cheap unless a name is wrong: re-applies the marker after a
+                // user rename or a rename of ours that raced a state change.
+                tab_manager::update_all_tab_indicators(self);
+                if !structure_changed && tab_switched {
                     // User switched tabs — clear Done (✓) on the focused tab.
                     if let Some(idx) = new_active {
                         if event_handler::clear_done_on_tab(self, idx) {
@@ -92,18 +95,32 @@ impl ZellijPlugin for PluginState {
                 false
             }
             Event::Timer(_) => {
-                if event_handler::cleanup_stale_sessions(self) {
-                    tab_manager::update_all_tab_indicators(self);
+                if self.zellij_session_name.is_empty() {
+                    // A hot-reloaded plugin gets no ModeUpdate until the mode changes.
+                    if let Ok(list) = get_session_list() {
+                        if let Some(current) = list.live_sessions.iter().find(|s| s.is_current_session) {
+                            self.zellij_session_name = current.name.clone();
+                        }
+                    }
                 }
-                tab_manager::request_devin_activity(self);
-                // Always write status file on timer — keeps relative times fresh.
-                status_writer::write_status_file(self);
+                event_handler::request_spool_poll(self);
+                self.timer_ticks += 1;
+                if self.timer_ticks % HOUSEKEEPING_TICKS == 0 {
+                    if event_handler::cleanup_stale_sessions(self) {
+                        tab_manager::update_all_tab_indicators(self);
+                    }
+                    tab_manager::request_devin_activity(self);
+                    // Keeps relative times fresh.
+                    status_writer::write_status_file(self);
+                }
                 set_timeout(TIMER_INTERVAL);
                 false
             }
             Event::PermissionRequestResult(_) => false,
             Event::RunCommandResult(exit_code, stdout, _stderr, context) => {
-                if tab_manager::is_devin_activity_result(&context) {
+                if event_handler::is_spool_result(&context) {
+                    event_handler::apply_spool_result(self, &stdout);
+                } else if tab_manager::is_devin_activity_result(&context) {
                     if tab_manager::apply_devin_activity_result(self, exit_code, &stdout) {
                         tab_manager::update_all_tab_indicators(self);
                     }

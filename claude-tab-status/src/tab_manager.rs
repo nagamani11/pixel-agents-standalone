@@ -27,10 +27,17 @@ pub fn refresh_base_names(state: &mut PluginState) {
     }
     let ids: HashSet<usize> = state.tabs.iter().map(|tab| tab.tab_id).collect();
     state.tab_base_names.retain(|id, _| ids.contains(id));
+    state.requested_tab_names.retain(|id, _| ids.contains(id));
     for tab in &state.tabs {
-        state
-            .tab_base_names
-            .insert(tab.tab_id, strip_working_marker(&tab.name));
+        if state.requested_tab_names.get(&tab.tab_id) == Some(&tab.name) {
+            state.requested_tab_names.remove(&tab.tab_id);
+        }
+        // Renaming clears the name before the user types (TabNameInput 0).
+        // Adopting that empty name is how tabs ended up called " ●".
+        let base = strip_working_marker(&tab.name);
+        if !base.is_empty() {
+            state.tab_base_names.insert(tab.tab_id, base);
+        }
     }
 }
 
@@ -56,16 +63,25 @@ pub fn update_tab_indicator(state: &mut PluginState, tab_position: usize) {
     let Some(base) = state.tab_base_names.get(&tab_id) else {
         return;
     };
+    // An empty name means the user is typing a new one; never write over it.
+    if state.tabs[tab_index].name.is_empty() {
+        return;
+    }
     let desired = if tab_is_working(state, tab_position) {
         format!("{} {}", base, WORKING_MARKER)
     } else {
         base.clone()
     };
-    if state.tabs[tab_index].name != desired {
+    // Every rename makes Zellij re-broadcast all tab state to every plugin,
+    // so compare against the name the tab will have once our in-flight
+    // rename lands, not the possibly stale name from the last TabUpdate.
+    let will_be = state
+        .requested_tab_names
+        .get(&tab_id)
+        .unwrap_or(&state.tabs[tab_index].name);
+    if *will_be != desired {
         rename_tab_with_id(tab_id as u64, &desired);
-        // Reflect the requested name locally so back-to-back hook events do
-        // not enqueue the same rename before Zellij sends its TabUpdate.
-        state.tabs[tab_index].name = desired;
+        state.requested_tab_names.insert(tab_id, desired);
     }
 }
 
@@ -222,6 +238,8 @@ pub fn rebuild_pane_map(state: &mut PluginState) {
                     agent_title: Some(trim_devin_title(&title).to_string()),
                     pane_id,
                     activity: Activity::Idle,
+                    parent_stopped: true,
+                    active_subagents: Default::default(),
                     last_event_ts: now,
                     last_tool_name: None,
                     cwd: None,
@@ -307,6 +325,65 @@ mod tests {
         assert_eq!(session.activity, crate::state::Activity::Idle);
     }
 
+    fn working_tab(name: &str) -> PluginState {
+        let mut state = PluginState::default();
+        state.tabs = vec![TabInfo {
+            position: 0,
+            tab_id: 5,
+            name: name.into(),
+            ..Default::default()
+        }];
+        state.pane_to_tab.insert(7, 0);
+        state.sessions.insert(
+            7,
+            SessionInfo {
+                session_id: "s".into(),
+                run_id: "r".into(),
+                agent_kind: "claude".into(),
+                agent_title: None,
+                pane_id: 7,
+                activity: Activity::Thinking,
+                parent_stopped: false,
+                active_subagents: Default::default(),
+                last_event_ts: 1,
+                last_tool_name: None,
+                cwd: None,
+            },
+        );
+        refresh_base_names(&mut state);
+        state
+    }
+
+    #[test]
+    fn rename_in_progress_never_becomes_a_bare_marker() {
+        let mut state = working_tab("Tab #18");
+        // TabNameInput 0 cleared the name; the plugin saw it before ModeUpdate.
+        state.tabs[0].name.clear();
+        refresh_base_names(&mut state);
+        update_all_tab_indicators(&mut state);
+        assert_eq!(state.tab_base_names[&5], "Tab #18");
+        assert!(state.requested_tab_names.is_empty());
+    }
+
+    #[test]
+    fn stale_tab_updates_do_not_repeat_or_strand_renames() {
+        let mut state = working_tab("Agents");
+        update_all_tab_indicators(&mut state);
+        assert_eq!(state.requested_tab_names[&5], "Agents ●");
+        // A TabUpdate from before the rename landed must not re-request it.
+        update_all_tab_indicators(&mut state);
+        assert_eq!(state.requested_tab_names[&5], "Agents ●");
+        // Agent stops while the "●" rename is still in flight: the old name
+        // looks right, but the pending rename would strand the marker.
+        state.sessions.get_mut(&7).unwrap().activity = Activity::Done;
+        update_all_tab_indicators(&mut state);
+        assert_eq!(state.requested_tab_names[&5], "Agents");
+        // Our rename lands; the request is forgotten.
+        state.tabs[0].name = "Agents".into();
+        refresh_base_names(&mut state);
+        assert!(state.requested_tab_names.is_empty());
+    }
+
     #[test]
     fn strips_only_the_plugin_working_marker() {
         assert_eq!(strip_working_marker("Agenttab ●"), "Agenttab");
@@ -327,6 +404,8 @@ mod tests {
                 agent_title: None,
                 pane_id: 7,
                 activity: Activity::Done,
+                parent_stopped: true,
+                active_subagents: Default::default(),
                 last_event_ts: 1,
                 last_tool_name: None,
                 cwd: None,
@@ -341,6 +420,8 @@ mod tests {
                 agent_title: None,
                 pane_id: 8,
                 activity: Activity::Tool("Bash".into()),
+                parent_stopped: false,
+                active_subagents: Default::default(),
                 last_event_ts: 1,
                 last_tool_name: Some("Bash".into()),
                 cwd: None,

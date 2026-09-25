@@ -20,8 +20,12 @@ test("status plugin appends only a working circle using stable tab ids", () => {
 
 test("v2 event channel isolates the safe plugin from legacy in-memory instances", () => {
   assert.match(mainSource, /pipe_message\.name\.as_str\(\) != "agent-tab-status-v2"/);
-  assert.match(claudeHook, /--name "agent-tab-status-v2"/);
-  assert.match(codexHook, /--name "agent-tab-status-v2"/);
+  // Hooks feed the plugin through its spool; a zellij CLI call per hook makes
+  // the server re-broadcast all tab state to every zjstatus instance.
+  for (const hook of [claudeHook, codexHook]) {
+    assert.match(hook, /\/tmp\/claude-tab-status\/spool/);
+    assert.doesNotMatch(hook, /^[^#]*zellij pipe/m);
+  }
   assert.match(claudeHook, /zellij_session_name: \$zsession/);
   assert.match(codexHook, /zellij_session_name: \$zsession/);
 });

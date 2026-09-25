@@ -6,22 +6,7 @@ use crate::state::{unix_now, Activity, PluginState};
 /// Write aggregated session status to /tmp/claude-tab-status/{session}.json.
 /// Uses run_command to execute a bash write-then-mv for atomicity.
 pub fn write_status_file(state: &PluginState) {
-    let raw_name = if state.zellij_session_name.is_empty() {
-        "default"
-    } else {
-        &state.zellij_session_name
-    };
-    // Sanitize session name for safe use in file paths and shell commands.
-    let session_name: String = raw_name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    let session_name = if session_name.is_empty() {
-        "default".to_string()
-    } else {
-        session_name
-    };
-
+    let session_name = session_file_stem(state);
     let json = build_status_json(state);
     let dir = "/tmp/claude-tab-status";
     let tmp_path = format!("{}/{}.tmp", dir, session_name);
@@ -37,6 +22,21 @@ pub fn write_status_file(state: &PluginState) {
     );
 
     run_command(&["bash", "-c", &script], BTreeMap::new());
+}
+
+/// Session name sanitized for file paths and shell commands. The hook scripts
+/// strip the same characters when naming the spool file.
+pub fn session_file_stem(state: &PluginState) -> String {
+    let stem: String = state
+        .zellij_session_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if stem.is_empty() {
+        "default".to_string()
+    } else {
+        stem
+    }
 }
 
 fn build_status_json(state: &PluginState) -> String {
@@ -113,7 +113,7 @@ fn build_status_json(state: &PluginState) -> String {
         };
 
         sessions_json.push(format!(
-            "{{\"pane_id\":{},\"run_id\":\"{}\",\"tab_num\":{},\"tab_name\":\"{}\",\"icon\":\"{}\",\"detail\":{},\"activity\":\"{}\",\"cwd\":{},\"agent_kind\":\"{}\",\"agent_title\":{}}}",
+            "{{\"pane_id\":{},\"run_id\":\"{}\",\"tab_num\":{},\"tab_name\":\"{}\",\"icon\":\"{}\",\"detail\":{},\"activity\":\"{}\",\"cwd\":{},\"agent_kind\":\"{}\",\"agent_title\":{},\"active_subagents\":{},\"parent_stopped\":{}}}",
             session.pane_id,
             escape_json_string(&session.run_id),
             tab_num,
@@ -124,6 +124,8 @@ fn build_status_json(state: &PluginState) -> String {
             cwd_json,
             escape_json_string(&session.agent_kind),
             title_json,
+            session.active_subagents.len(),
+            session.parent_stopped,
         ));
     }
 
