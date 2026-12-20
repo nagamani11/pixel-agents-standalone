@@ -60,7 +60,7 @@ And the Vite proxy in `webview-ui/vite.config.ts`:
 server: {
   proxy: {
     '/ws': {
-      target: 'ws://localhost:3001', // Update this
+      target: 'ws://127.0.0.1:3001', // Update this
       ws: true,
     },
   },

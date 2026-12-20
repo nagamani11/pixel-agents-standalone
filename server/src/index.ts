@@ -1,5 +1,6 @@
 import express from 'express';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocket } from 'ws';
+import { attachLocalWebSocket } from './localWebSocket.js';
 import { createServer } from 'http';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -18,7 +19,7 @@ import {
 const PORT = 3001;
 const app = express();
 const server = createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = attachLocalWebSocket(server, PORT, process.argv.includes('--dev-ui'));
 
 const clients = new Set<WebSocket>();
 
@@ -191,7 +192,7 @@ app.use((_req, res) => {
   res.sendFile(path.join(__dirname, '../../webview-ui/dist/index.html'));
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`Server running on http://localhost:${PORT}`);
   sessionManager.start();
 });

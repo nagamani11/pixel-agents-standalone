@@ -109,7 +109,7 @@ export default defineConfig({
     proxy: {
       // Proxy WebSocket connections to backend server
       '/ws': {
-        target: 'ws://localhost:3001',
+        target: 'ws://127.0.0.1:3001',
         ws: true,
       },
     },
