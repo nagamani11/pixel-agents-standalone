@@ -1,4 +1,5 @@
 import express from 'express';
+import { validateClientMessage } from './validateUpdate.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer } from 'http';
 import * as path from 'path';
@@ -132,8 +133,8 @@ wss.on('connection', (ws) => {
 
   ws.on('message', (data) => {
     try {
-      const message = JSON.parse(data.toString());
-      handleClientMessage(message, ws);
+      const message = validateClientMessage(JSON.parse(data.toString()));
+      if (message) handleClientMessage(message, ws);
     } catch (err) {
       console.error('Failed to parse message:', err);
     }
@@ -174,13 +175,8 @@ function handleClientMessage(message: any, ws: WebSocket): void {
       }),
     );
   } else if (message.type === 'importLayout') {
-    try {
-      const layout = JSON.parse(message.layoutJson);
-      writeLayout(layout);
-      broadcast({ type: 'layoutLoaded', layout, wasReset: false });
-    } catch (err) {
-      console.error('Failed to import layout:', err);
-    }
+    writeLayout(message.layout);
+    broadcast({ type: 'layoutLoaded', layout: message.layout, wasReset: false });
   }
 }
 
